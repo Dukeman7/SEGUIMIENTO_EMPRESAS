@@ -42,7 +42,7 @@ def limpiar_numero_bcv(serie):
     return pd.to_numeric(s, errors="coerce")
 
 
-@st.cache_data(ttl=600)  # Se actualiza automáticamente cada 10 minutos desde Google Drive
+@st.cache_data(ttl=600)
 def cargar_historico_bcv():
     """
     Lee directamente las columnas fijas de la Google Sheet 'Historico Dolar':
@@ -52,7 +52,6 @@ def cargar_historico_bcv():
     xls = pd.ExcelFile(URL_XLSX)
     frames = []
 
-    # 1. Serie histórica consolidada (2019 en adelante)
     if "CONSOLIDADO_HISTORICO" in xls.sheet_names:
         raw_cons = pd.read_excel(xls, sheet_name="CONSOLIDADO_HISTORICO", header=0)
         if raw_cons.shape[1] >= 2:
@@ -64,17 +63,13 @@ def cargar_historico_bcv():
             sub_c = sub_c[sub_c["USD"] > 0]
             frames.append(sub_c)
 
-    # 2. Serie vigente detallada (2025 - 2026+ con USD en Col B y EUR en Col C)
     if "Historico_Listado_001" in xls.sheet_names:
         raw_act = pd.read_excel(xls, sheet_name="Historico_Listado_001", header=0)
         if raw_act.shape[1] >= 2:
             sub_a = pd.DataFrame()
             sub_a["Fecha"] = pd.to_datetime(raw_act.iloc[:, 0], dayfirst=True, errors="coerce")
             sub_a["USD"] = limpiar_numero_bcv(raw_act.iloc[:, 1])
-            if raw_act.shape[1] >= 3:
-                sub_a["EUR"] = limpiar_numero_bcv(raw_act.iloc[:, 2])
-            else:
-                sub_a["EUR"] = pd.NA
+            sub_a["EUR"] = limpiar_numero_bcv(raw_act.iloc[:, 2]) if raw_act.shape[1] >= 3 else pd.NA
             sub_a = sub_a.dropna(subset=["Fecha", "USD"])
             sub_a = sub_a[sub_a["USD"] > 0]
             frames.append(sub_a)
@@ -85,7 +80,6 @@ def cargar_historico_bcv():
     df_all = pd.concat(frames, ignore_index=True)
     df_all["Fecha"] = df_all["Fecha"].dt.normalize()
     df_all["EUR"] = pd.to_numeric(df_all["EUR"], errors="coerce")
-    # Prioriza los registros más recientes (Historico_Listado_001) en fechas solapadas
     df_all = df_all.drop_duplicates(subset=["Fecha"], keep="last").sort_values("Fecha").reset_index(drop=True)
     return df_all
 
@@ -98,34 +92,45 @@ def formato_bs(valor):
 
 
 # ==============================================================================
-# 2. ESTILO VISUAL (FIEL AL BOCETO DE CAJAS Y BORDES LIMPIOS)
+# 2. ESTILO VISUAL SIN BARRA SUPERIOR CORTADA Y CON MARCO CONTENEDOR REAL
 # ==============================================================================
 st.markdown(
     """
     <style>
-    .block-container {
-        max-width: 520px;
-        padding-top: 1.2rem;
-        padding-bottom: 2rem;
+    /* Ocultar barra superior de Streamlit para que nada quede cortado arriba */
+    header[data-testid="stHeader"] {
+        display: none;
     }
-    .marco-app {
-        border: 1.5px solid #4B5563;
-        border-radius: 10px;
-        padding: 18px 18px 14px 18px;
-        background-color: #111317;
+    #MainMenu, footer {
+        visibility: hidden;
+    }
+    .block-container {
+        max-width: 500px;
+        padding-top: 1.2rem !important;
+        padding-bottom: 1.5rem !important;
+        padding-left: 1rem !important;
+        padding-right: 1rem !important;
+    }
+    /* Estilizar el contenedor con borde nativo de Streamlit como marco exterior */
+    [data-testid="stVerticalBlockBorderWrapper"] {
+        border: 1.5px solid #6B7280 !important;
+        border-radius: 10px !important;
+        background-color: #111317 !important;
+        padding: 16px !important;
     }
     .titulo-app {
         text-align: center;
-        font-size: 1.35rem;
+        font-size: 1.3rem;
         font-weight: 700;
-        letter-spacing: 0.06em;
+        letter-spacing: 0.05em;
         color: #F9FAFB;
+        margin-top: 4px;
         margin-bottom: 14px;
         border-bottom: 1px solid #2D333B;
         padding-bottom: 10px;
     }
     .lbl-caja {
-        font-size: 0.78rem;
+        font-size: 0.76rem;
         font-weight: 700;
         letter-spacing: 0.05em;
         color: #9CA3AF;
@@ -135,10 +140,10 @@ st.markdown(
     .caja-valor {
         border: 1.5px solid #6B7280;
         border-radius: 6px;
-        padding: 9px 12px;
+        padding: 9px 10px;
         background-color: #181B20;
         color: #F9FAFB;
-        font-size: 1.15rem;
+        font-size: 1.12rem;
         font-weight: 700;
         text-align: center;
         margin-bottom: 10px;
@@ -149,7 +154,7 @@ st.markdown(
         color: #34D399;
     }
     .sub-nota {
-        font-size: 0.74rem;
+        font-size: 0.73rem;
         color: #9CA3AF;
         text-align: center;
         margin-top: -6px;
@@ -162,7 +167,7 @@ st.markdown(
 
 
 # ==============================================================================
-# 3. RENDERIZADO DE TARJETA EN JPG (PARA DESCARGAR / COMPARTIR EN WHATSAPP)
+# 3. RENDERIZADO DE TARJETA EN JPG
 # ==============================================================================
 def generar_tarjeta_jpg(moneda, tasa_hoy, fecha_hoy_str, tasa_dia, fecha_dia_str, prom_mes, mes_nombre, anio_sel):
     W, H = 640, 520
@@ -209,7 +214,7 @@ def generar_tarjeta_jpg(moneda, tasa_hoy, fecha_hoy_str, tasa_dia, fecha_dia_str
 
 
 # ==============================================================================
-# 4. INTERFAZ PRINCIPAL (SIGUIENDO TU DIAGRAMA BLOQUE A BLOQUE)
+# 4. INTERFAZ PRINCIPAL DENTRO DEL MARCO EXTERIOR
 # ==============================================================================
 try:
     df = cargar_historico_bcv()
@@ -217,182 +222,176 @@ except Exception as e:
     st.error(f"No se pudo conectar con la Google Sheet 'Historico Dolar': {e}")
     st.stop()
 
-col_m1, col_m2 = st.columns([3, 1])
-with col_m1:
-    moneda = st.radio("Divisa oficial BCV", ["USD", "EUR"], horizontal=True, label_visibility="collapsed")
-with col_m2:
-    if st.button("🔄 Actualizar", use_container_width=True):
-        st.cache_data.clear()
-        st.rerun()
-
-df_valid = df.dropna(subset=[moneda]).reset_index(drop=True)
-ultima_fila = df_valid.iloc[-1]
-tasa_hoy_val = float(ultima_fila[moneda])
-fecha_hoy_dt = ultima_fila["Fecha"].date()
-
-if "idx_fecha" not in st.session_state:
-    st.session_state.idx_fecha = len(df_valid) - 1
-st.session_state.idx_fecha = max(0, min(st.session_state.idx_fecha, len(df_valid) - 1))
-
-st.markdown('<div class="marco-app">', unsafe_allow_html=True)
-st.markdown(f'<div class="titulo-app">CALCULADORA TASA BCV ({moneda})</div>', unsafe_allow_html=True)
-
-# ------------------------------------------------------------------------------
-# BLOQUE 1: TASA DE HOY  |  FECHA HOY
-# ------------------------------------------------------------------------------
-c1, c2 = st.columns(2)
-with c1:
-    st.markdown('<div class="lbl-caja">TASA DE HOY</div>', unsafe_allow_html=True)
-    st.markdown(f'<div class="caja-valor caja-destacada">{formato_bs(tasa_hoy_val)}</div>', unsafe_allow_html=True)
-with c2:
-    st.markdown('<div class="lbl-caja">FECHA HOY</div>', unsafe_allow_html=True)
-    st.markdown(f'<div class="caja-valor">{fecha_hoy_dt.strftime("%d/%m/%Y")}</div>', unsafe_allow_html=True)
-
-# ------------------------------------------------------------------------------
-# BLOQUE 2: TASA AL DÍA  |  FECHA DÍA (con calendario + cursores ◀ ▶)
-# ------------------------------------------------------------------------------
-c3, c4 = st.columns(2)
-with c4:
-    st.markdown('<div class="lbl-caja">FECHA DÍA</div>', unsafe_allow_html=True)
-    sub_b1, sub_date, sub_b2 = st.columns([1, 3.2, 1])
-    with sub_b1:
-        if st.button("◀", key="prev_day", use_container_width=True) and st.session_state.idx_fecha > 0:
-            st.session_state.idx_fecha -= 1
-    with sub_b2:
-        if st.button("▶", key="next_day", use_container_width=True) and st.session_state.idx_fecha < len(df_valid) - 1:
-            st.session_state.idx_fecha += 1
-
-    fecha_actual_sel = df_valid.iloc[st.session_state.idx_fecha]["Fecha"].date()
-    with sub_date:
-        fecha_elegida = st.date_input(
-            "Fecha",
-            value=fecha_actual_sel,
-            min_value=df_valid["Fecha"].min().date(),
-            max_value=df_valid["Fecha"].max().date(),
-            format="DD/MM/YYYY",
+with st.container(border=True):
+    # Barra superior limpia dentro del marco: Selector USD/EUR + Botón Actualizar
+    col_m1, col_m2 = st.columns([2.6, 1.4])
+    with col_m1:
+        moneda = st.radio(
+            "Divisa oficial BCV",
+            ["USD", "EUR"],
+            horizontal=True,
             label_visibility="collapsed",
         )
-        if fecha_elegida != fecha_actual_sel:
-            ts_elegida = pd.Timestamp(fecha_elegida)
-            coincidencias = df_valid[df_valid["Fecha"] <= ts_elegida]
-            if not coincidencias.empty:
-                st.session_state.idx_fecha = int(coincidencias.index[-1])
+    with col_m2:
+        if st.button("🔄 Actualizar", use_container_width=True):
+            st.cache_data.clear()
+            st.rerun()
 
-fila_dia = df_valid.iloc[st.session_state.idx_fecha]
-tasa_dia_val = float(fila_dia[moneda])
-fecha_efectiva_dia = fila_dia["Fecha"].date()
+    df_valid = df.dropna(subset=[moneda]).reset_index(drop=True)
+    ultima_fila = df_valid.iloc[-1]
+    tasa_hoy_val = float(ultima_fila[moneda])
+    fecha_hoy_dt = ultima_fila["Fecha"].date()
 
-with c3:
-    st.markdown('<div class="lbl-caja">TASA AL DÍA</div>', unsafe_allow_html=True)
-    st.markdown(f'<div class="caja-valor">{formato_bs(tasa_dia_val)}</div>', unsafe_allow_html=True)
-    if fecha_elegida != fecha_efectiva_dia:
+    if "idx_fecha" not in st.session_state:
+        st.session_state.idx_fecha = len(df_valid) - 1
+    st.session_state.idx_fecha = max(0, min(st.session_state.idx_fecha, len(df_valid) - 1))
+
+    st.markdown(f'<div class="titulo-app">CALCULADORA TASA BCV ({moneda})</div>', unsafe_allow_html=True)
+
+    # BLOQUE 1: TASA DE HOY | FECHA HOY
+    c1, c2 = st.columns(2)
+    with c1:
+        st.markdown('<div class="lbl-caja">TASA DE HOY</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="caja-valor caja-destacada">{formato_bs(tasa_hoy_val)}</div>', unsafe_allow_html=True)
+    with c2:
+        st.markdown('<div class="lbl-caja">FECHA HOY</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="caja-valor">{fecha_hoy_dt.strftime("%d/%m/%Y")}</div>', unsafe_allow_html=True)
+
+    # BLOQUE 2: TASA AL DÍA | FECHA DÍA
+    c3, c4 = st.columns(2)
+    with c4:
+        st.markdown('<div class="lbl-caja">FECHA DÍA</div>', unsafe_allow_html=True)
+        sub_b1, sub_date, sub_b2 = st.columns([1, 3.2, 1])
+        with sub_b1:
+            if st.button("◀", key="prev_day", use_container_width=True) and st.session_state.idx_fecha > 0:
+                st.session_state.idx_fecha -= 1
+        with sub_b2:
+            if st.button("▶", key="next_day", use_container_width=True) and st.session_state.idx_fecha < len(df_valid) - 1:
+                st.session_state.idx_fecha += 1
+
+        fecha_actual_sel = df_valid.iloc[st.session_state.idx_fecha]["Fecha"].date()
+        with sub_date:
+            fecha_elegida = st.date_input(
+                "Fecha",
+                value=fecha_actual_sel,
+                min_value=df_valid["Fecha"].min().date(),
+                max_value=df_valid["Fecha"].max().date(),
+                format="DD/MM/YYYY",
+                label_visibility="collapsed",
+            )
+            if fecha_elegida != fecha_actual_sel:
+                ts_elegida = pd.Timestamp(fecha_elegida)
+                coincidencias = df_valid[df_valid["Fecha"] <= ts_elegida]
+                if not coincidencias.empty:
+                    st.session_state.idx_fecha = int(coincidencias.index[-1])
+
+    fila_dia = df_valid.iloc[st.session_state.idx_fecha]
+    tasa_dia_val = float(fila_dia[moneda])
+    fecha_efectiva_dia = fila_dia["Fecha"].date()
+
+    with c3:
+        st.markdown('<div class="lbl-caja">TASA AL DÍA</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="caja-valor">{formato_bs(tasa_dia_val)}</div>', unsafe_allow_html=True)
+        if fecha_elegida != fecha_efectiva_dia:
+            st.markdown(
+                f'<div class="sub-nota">Hábil BCV aplicado: {fecha_efectiva_dia.strftime("%d/%m/%Y")}</div>',
+                unsafe_allow_html=True,
+            )
+
+    # BLOQUE 3: PROMEDIO MES | MES | AÑO
+    c5, c6, c7 = st.columns([2.2, 1.3, 1.2])
+    anios_disp = sorted(df_valid["Fecha"].dt.year.unique(), reverse=True)
+    with c7:
+        st.markdown('<div class="lbl-caja">AÑO</div>', unsafe_allow_html=True)
+        anio_sel = st.selectbox("Año", anios_disp, index=0, label_visibility="collapsed")
+
+    meses_disp = sorted(df_valid[df_valid["Fecha"].dt.year == anio_sel]["Fecha"].dt.month.unique(), reverse=True)
+    with c6:
+        st.markdown('<div class="lbl-caja">MES</div>', unsafe_allow_html=True)
+        mes_sel = st.selectbox(
+            "Mes",
+            meses_disp,
+            index=0,
+            format_func=lambda m: MESES_ES[m][:3].upper(),
+            label_visibility="collapsed",
+        )
+
+    df_mes = df_valid[(df_valid["Fecha"].dt.year == anio_sel) & (df_valid["Fecha"].dt.month == mes_sel)]
+    prom_mes_val = float(df_mes[moneda].mean()) if not df_mes.empty else float("nan")
+    prom_anio_val = float(df_valid[df_valid["Fecha"].dt.year == anio_sel][moneda].mean())
+
+    with c5:
+        st.markdown('<div class="lbl-caja">PROMEDIO MES</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="caja-valor">{formato_bs(prom_mes_val)}</div>', unsafe_allow_html=True)
         st.markdown(
-            f'<div class="sub-nota">Hábil BCV aplicado: {fecha_efectiva_dia.strftime("%d/%m/%Y")}</div>',
+            f'<div class="sub-nota">Prom. Año {anio_sel}: {formato_bs(prom_anio_val)} ({len(df_mes)} días)</div>',
             unsafe_allow_html=True,
         )
 
-# ------------------------------------------------------------------------------
-# BLOQUE 3: PROMEDIO MES  |  MES  |  AÑO
-# ------------------------------------------------------------------------------
-c5, c6, c7 = st.columns([2.2, 1.3, 1.2])
-anios_disp = sorted(df_valid["Fecha"].dt.year.unique(), reverse=True)
-with c7:
-    st.markdown('<div class="lbl-caja">AÑO</div>', unsafe_allow_html=True)
-    anio_sel = st.selectbox("Año", anios_disp, index=0, label_visibility="collapsed")
+    # BLOQUE 4: GRÁFICO ÚLTIMOS 6 MESES
+    st.markdown('<div class="lbl-caja" style="margin-top:6px;">GRÁFICO ÚLTIMOS 6 MESES</div>', unsafe_allow_html=True)
+    fecha_corte_6m = df_valid["Fecha"].max() - pd.DateOffset(months=6)
+    df_6m = df_valid[df_valid["Fecha"] >= fecha_corte_6m].copy()
 
-meses_disp = sorted(df_valid[df_valid["Fecha"].dt.year == anio_sel]["Fecha"].dt.month.unique(), reverse=True)
-with c6:
-    st.markdown('<div class="lbl-caja">MES</div>', unsafe_allow_html=True)
-    mes_sel = st.selectbox(
-        "Mes",
-        meses_disp,
-        index=0,
-        format_func=lambda m: MESES_ES[m][:3].upper(),
-        label_visibility="collapsed",
-    )
-
-df_mes = df_valid[(df_valid["Fecha"].dt.year == anio_sel) & (df_valid["Fecha"].dt.month == mes_sel)]
-prom_mes_val = float(df_mes[moneda].mean()) if not df_mes.empty else float("nan")
-prom_anio_val = float(df_valid[df_valid["Fecha"].dt.year == anio_sel][moneda].mean())
-
-with c5:
-    st.markdown('<div class="lbl-caja">PROMEDIO MES</div>', unsafe_allow_html=True)
-    st.markdown(f'<div class="caja-valor">{formato_bs(prom_mes_val)}</div>', unsafe_allow_html=True)
-    st.markdown(
-        f'<div class="sub-nota">Prom. Año {anio_sel}: {formato_bs(prom_anio_val)} ({len(df_mes)} días)</div>',
-        unsafe_allow_html=True,
-    )
-
-# ------------------------------------------------------------------------------
-# BLOQUE 4: GRÁFICO ÚLTIMOS 6 MESES
-# ------------------------------------------------------------------------------
-st.markdown('<div class="lbl-caja" style="margin-top:6px;">GRÁFICO ÚLTIMOS 6 MESES</div>', unsafe_allow_html=True)
-fecha_corte_6m = df_valid["Fecha"].max() - pd.DateOffset(months=6)
-df_6m = df_valid[df_valid["Fecha"] >= fecha_corte_6m].copy()
-
-fig = go.Figure()
-fig.add_trace(
-    go.Scatter(
-        x=df_6m["Fecha"],
-        y=df_6m[moneda],
-        mode="lines",
-        line=dict(color="#34D399", width=2.4),
-        fill="tozeroy",
-        fillcolor="rgba(52, 211, 153, 0.12)",
-        hovertemplate="<b>%{x|%d/%m/%Y}</b><br>Tasa: %{y:,.4f} Bs.<extra></extra>",
-    )
-)
-if fila_dia["Fecha"] >= fecha_corte_6m:
+    fig = go.Figure()
     fig.add_trace(
         go.Scatter(
-            x=[fila_dia["Fecha"]],
-            y=[tasa_dia_val],
-            mode="markers",
-            marker=dict(color="#FBBF24", size=9, line=dict(color="#111317", width=1.5)),
-            hovertemplate="<b>Seleccionado: %{x|%d/%m/%Y}</b><br>%{y:,.4f} Bs.<extra></extra>",
+            x=df_6m["Fecha"],
+            y=df_6m[moneda],
+            mode="lines",
+            line=dict(color="#34D399", width=2.4),
+            fill="tozeroy",
+            fillcolor="rgba(52, 211, 153, 0.12)",
+            hovertemplate="<b>%{x|%d/%m/%Y}</b><br>Tasa: %{y:,.4f} Bs.<extra></extra>",
         )
     )
+    if fila_dia["Fecha"] >= fecha_corte_6m:
+        fig.add_trace(
+            go.Scatter(
+                x=[fila_dia["Fecha"]],
+                y=[tasa_dia_val],
+                mode="markers",
+                marker=dict(color="#FBBF24", size=9, line=dict(color="#111317", width=1.5)),
+                hovertemplate="<b>Seleccionado: %{x|%d/%m/%Y}</b><br>%{y:,.4f} Bs.<extra></extra>",
+            )
+        )
 
-fig.update_layout(
-    height=230,
-    margin=dict(l=8, r=8, t=10, b=8),
-    paper_bgcolor="#181B20",
-    plot_bgcolor="#181B20",
-    showlegend=False,
-    xaxis=dict(showgrid=False, color="#9CA3AF", tickformat="%b %y"),
-    yaxis=dict(showgrid=True, gridcolor="#2D333B", color="#9CA3AF", side="right"),
-)
-st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
-
-# ------------------------------------------------------------------------------
-# BLOQUE 5: EXPORTACIÓN RÁPIDA (JPG Y TEXTO LISTO PARA COPIAR)
-# ------------------------------------------------------------------------------
-jpg_bytes = generar_tarjeta_jpg(
-    moneda=moneda,
-    tasa_hoy=formato_bs(tasa_hoy_val),
-    fecha_hoy_str=fecha_hoy_dt.strftime("%d/%m/%Y"),
-    tasa_dia=formato_bs(tasa_dia_val),
-    fecha_dia_str=fecha_efectiva_dia.strftime("%d/%m/%Y"),
-    prom_mes=formato_bs(prom_mes_val),
-    mes_nombre=MESES_ES[mes_sel],
-    anio_sel=anio_sel,
-)
-
-st.download_button(
-    label="💾 Descargar Tarjeta JPG",
-    data=jpg_bytes,
-    file_name=f"Tasa_BCV_{moneda}_{fecha_efectiva_dia.strftime('%Y%m%d')}.jpg",
-    mime="image/jpeg",
-    use_container_width=True,
-)
-
-with st.expander("📋 Ver texto listo para copiar (WhatsApp / Facturación)"):
-    resumen_txt = (
-        f"Tasa Oficial BCV ({moneda})\n"
-        f"• Tasa de Hoy ({fecha_hoy_dt.strftime('%d/%m/%Y')}): {formato_bs(tasa_hoy_val)}\n"
-        f"• Tasa al {fecha_efectiva_dia.strftime('%d/%m/%Y')}: {formato_bs(tasa_dia_val)}\n"
-        f"• Promedio {MESES_ES[mes_sel]} {anio_sel}: {formato_bs(prom_mes_val)}"
+    fig.update_layout(
+        height=230,
+        margin=dict(l=8, r=8, t=10, b=8),
+        paper_bgcolor="#181B20",
+        plot_bgcolor="#181B20",
+        showlegend=False,
+        xaxis=dict(showgrid=False, color="#9CA3AF", tickformat="%b %y"),
+        yaxis=dict(showgrid=True, gridcolor="#2D333B", color="#9CA3AF", side="right"),
     )
-    st.code(resumen_txt, language="text")
+    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
 
-st.markdown("</div>", unsafe_allow_html=True)
+    # BLOQUE 5: EXPORTACIÓN RÁPIDA
+    jpg_bytes = generar_tarjeta_jpg(
+        moneda=moneda,
+        tasa_hoy=formato_bs(tasa_hoy_val),
+        fecha_hoy_str=fecha_hoy_dt.strftime("%d/%m/%Y"),
+        tasa_dia=formato_bs(tasa_dia_val),
+        fecha_dia_str=fecha_efectiva_dia.strftime("%d/%m/%Y"),
+        prom_mes=formato_bs(prom_mes_val),
+        mes_nombre=MESES_ES[mes_sel],
+        anio_sel=anio_sel,
+    )
+
+    st.download_button(
+        label="💾 Descargar Tarjeta JPG",
+        data=jpg_bytes,
+        file_name=f"Tasa_BCV_{moneda}_{fecha_efectiva_dia.strftime('%Y%m%d')}.jpg",
+        mime="image/jpeg",
+        use_container_width=True,
+    )
+
+    with st.expander("📋 Ver texto listo para copiar (WhatsApp / Facturación)"):
+        resumen_txt = (
+            f"Tasa Oficial BCV ({moneda})\n"
+            f"• Tasa de Hoy ({fecha_hoy_dt.strftime('%d/%m/%Y')}): {formato_bs(tasa_hoy_val)}\n"
+            f"• Tasa al {fecha_efectiva_dia.strftime('%d/%m/%Y')}: {formato_bs(tasa_dia_val)}\n"
+            f"• Promedio {MESES_ES[mes_sel]} {anio_sel}: {formato_bs(prom_mes_val)}"
+        )
+        st.code(resumen_txt, language="text")
