@@ -1,5 +1,5 @@
 import io
-from datetime import datetime, date
+from datetime import datetime
 import pandas as pd
 import streamlit as st
 import plotly.graph_objects as go
@@ -15,7 +15,6 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-# ID de la Google Sheet "Historico Dolar" (mantenida al día en Drive)
 SHEET_ID = "1_z2yK2pYwYVVhc0DzvgDfap6YEE28A2PP9MwikCRDlE"
 URL_XLSX = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/export?format=xlsx"
 
@@ -38,65 +37,55 @@ def limpiar_numero_bcv(serie):
         .str.replace("€", "", regex=False)
         .str.strip()
     )
-    # Si tiene punto de miles y coma decimal (ej. 1.012,07), normaliza a 1012.07
     tiene_coma = s.str.contains(",", regex=False)
     s = s.where(~tiene_coma, s.str.replace(".", "", regex=False).str.replace(",", ".", regex=False))
     return pd.to_numeric(s, errors="coerce")
 
 
-@st.cache_data(ttl=600)  # Se refresca automáticamente cada 10 minutos desde Google Drive
+@st.cache_data(ttl=600)  # Se actualiza automáticamente cada 10 minutos desde Google Drive
 def cargar_historico_bcv():
     """
-    Lee 'CONSOLIDADO_HISTORICO' y 'Historico_Listado_001' de la Google Sheet,
-    combina toda la serie histórica (2019–2026+) y devuelve un DataFrame ordenado.
+    Lee directamente las columnas fijas de la Google Sheet 'Historico Dolar':
+    - CONSOLIDADO_HISTORICO: Col A = Vigencia (desde 2019), Col B = Tasa USD
+    - Historico_Listado_001: Col A = Vigencia (2025-2026+), Col B = Tasa USD, Col C = Tasa EUR
     """
     xls = pd.ExcelFile(URL_XLSX)
     frames = []
 
-    for hoja in ["CONSOLIDADO_HISTORICO", "Historico_Listado_001"]:
-        if hoja not in xls.sheet_names:
-            continue
-        raw = pd.read_excel(xls, sheet_name=hoja)
-        # Buscar dinámicamente la fila donde está el encabezado 'Fecha'
-        header_idx = None
-        for idx, row in raw.iterrows():
-            vals = [str(v).strip().lower() for v in row.values if pd.notna(v)]
-            if any("fecha" in v for v in vals) and any("usd" in v or "dolar" in v or "dólar" in v or "bcv" in v for v in vals):
-                header_idx = idx
-                break
+    # 1. Serie histórica consolidada (2019 en adelante)
+    if "CONSOLIDADO_HISTORICO" in xls.sheet_names:
+        raw_cons = pd.read_excel(xls, sheet_name="CONSOLIDADO_HISTORICO", header=0)
+        if raw_cons.shape[1] >= 2:
+            sub_c = pd.DataFrame()
+            sub_c["Fecha"] = pd.to_datetime(raw_cons.iloc[:, 0], dayfirst=True, errors="coerce")
+            sub_c["USD"] = limpiar_numero_bcv(raw_cons.iloc[:, 1])
+            sub_c["EUR"] = pd.NA
+            sub_c = sub_c.dropna(subset=["Fecha", "USD"])
+            sub_c = sub_c[sub_c["USD"] > 0]
+            frames.append(sub_c)
 
-        if header_idx is not None:
-            df_h = raw.iloc[header_idx + 1 :].copy()
-            df_h.columns = [str(c).strip() for c in raw.iloc[header_idx].values]
-        else:
-            df_h = raw.copy()
-
-        # Detectar columnas de Fecha, USD y EUR
-        col_fecha = next((c for c in df_h.columns if "fecha" in c.lower()), None)
-        col_usd = next(
-            (c for c in df_h.columns if any(k in c.lower() for k in ["usd", "dolar", "dólar", "tasa"]) and "var" not in c.lower() and "%" not in c.lower()),
-            None,
-        )
-        col_eur = next(
-            (c for c in df_h.columns if any(k in c.lower() for k in ["eur", "euro"]) and "var" not in c.lower() and "%" not in c.lower()),
-            None,
-        )
-
-        if col_fecha and col_usd:
-            sub = pd.DataFrame()
-            sub["Fecha"] = pd.to_datetime(df_h[col_fecha], dayfirst=True, errors="coerce")
-            sub["USD"] = limpiar_numero_bcv(df_h[col_usd])
-            sub["EUR"] = limpiar_numero_bcv(df_h[col_eur]) if col_eur else pd.NA
-            sub = sub.dropna(subset=["Fecha", "USD"])
-            sub = sub[sub["USD"] > 0]
-            frames.append(sub)
+    # 2. Serie vigente detallada (2025 - 2026+ con USD en Col B y EUR en Col C)
+    if "Historico_Listado_001" in xls.sheet_names:
+        raw_act = pd.read_excel(xls, sheet_name="Historico_Listado_001", header=0)
+        if raw_act.shape[1] >= 2:
+            sub_a = pd.DataFrame()
+            sub_a["Fecha"] = pd.to_datetime(raw_act.iloc[:, 0], dayfirst=True, errors="coerce")
+            sub_a["USD"] = limpiar_numero_bcv(raw_act.iloc[:, 1])
+            if raw_act.shape[1] >= 3:
+                sub_a["EUR"] = limpiar_numero_bcv(raw_act.iloc[:, 2])
+            else:
+                sub_a["EUR"] = pd.NA
+            sub_a = sub_a.dropna(subset=["Fecha", "USD"])
+            sub_a = sub_a[sub_a["USD"] > 0]
+            frames.append(sub_a)
 
     if not frames:
-        raise ValueError("No se pudieron detectar columnas de Fecha/Tasa en la Google Sheet.")
+        raise ValueError("No se encontraron registros válidos en las hojas históricas.")
 
     df_all = pd.concat(frames, ignore_index=True)
     df_all["Fecha"] = df_all["Fecha"].dt.normalize()
-    # Priorizar los registros más recientes (Historico_Listado_001) en caso de fechas solapadas
+    df_all["EUR"] = pd.to_numeric(df_all["EUR"], errors="coerce")
+    # Prioriza los registros más recientes (Historico_Listado_001) en fechas solapadas
     df_all = df_all.drop_duplicates(subset=["Fecha"], keep="last").sort_values("Fecha").reset_index(drop=True)
     return df_all
 
@@ -188,7 +177,6 @@ def generar_tarjeta_jpg(moneda, tasa_hoy, fecha_hoy_str, tasa_dia, fecha_dia_str
     except OSError:
         f_tit = f_lbl = f_val = f_sub = ImageFont.load_default()
 
-    # Marco exterior blanco/gris como en tu diagrama
     draw.rectangle([18, 18, W - 18, H - 18], outline="#D1D5DB", width=2)
 
     tit = f"CALCULADORA TASA BCV ({moneda})"
@@ -201,15 +189,12 @@ def generar_tarjeta_jpg(moneda, tasa_hoy, fecha_hoy_str, tasa_dia, fecha_dia_str
         vb = draw.textbbox((0, 0), valor, font=f_val)
         draw.text((x + (w - (vb[2] - vb[0])) / 2, y + 24 + (h - (vb[3] - vb[1])) / 2 - 2), valor, fill=color_txt, font=f_val)
 
-    # Fila 1: TASA DE HOY | FECHA HOY
     caja(44, 95, 265, 50, "TASA DE HOY", tasa_hoy, borde="#34D399", color_txt="#34D399")
     caja(331, 95, 265, 50, "FECHA HOY", fecha_hoy_str)
 
-    # Fila 2: TASA AL DÍA | FECHA DÍA
     caja(44, 195, 265, 50, "TASA AL DÍA", tasa_dia)
     caja(331, 195, 265, 50, "FECHA DÍA", fecha_dia_str)
 
-    # Fila 3: PROMEDIO MES | MES | AÑO
     caja(44, 295, 265, 50, "PROMEDIO MES", prom_mes, borde="#60A5FA", color_txt="#93C5FD")
     caja(331, 295, 145, 50, "MES", mes_nombre.upper())
     caja(491, 295, 105, 50, "AÑO", str(anio_sel))
@@ -232,7 +217,6 @@ except Exception as e:
     st.error(f"No se pudo conectar con la Google Sheet 'Historico Dolar': {e}")
     st.stop()
 
-# Barra superior minimalista: Moneda (USD/EUR) + Botón refrescar datos
 col_m1, col_m2 = st.columns([3, 1])
 with col_m1:
     moneda = st.radio("Divisa oficial BCV", ["USD", "EUR"], horizontal=True, label_visibility="collapsed")
@@ -246,7 +230,6 @@ ultima_fila = df_valid.iloc[-1]
 tasa_hoy_val = float(ultima_fila[moneda])
 fecha_hoy_dt = ultima_fila["Fecha"].date()
 
-# Estado inicial para navegación con cursores en FECHA DÍA
 if "idx_fecha" not in st.session_state:
     st.session_state.idx_fecha = len(df_valid) - 1
 st.session_state.idx_fecha = max(0, min(st.session_state.idx_fecha, len(df_valid) - 1))
@@ -289,10 +272,8 @@ with c4:
             format="DD/MM/YYYY",
             label_visibility="collapsed",
         )
-        # Sincronizar si el usuario eligió una fecha en el calendario
         if fecha_elegida != fecha_actual_sel:
             ts_elegida = pd.Timestamp(fecha_elegida)
-            # Busca la fecha exacta o el día hábil inmediato anterior si fue fin de semana/feriado
             coincidencias = df_valid[df_valid["Fecha"] <= ts_elegida]
             if not coincidencias.empty:
                 st.session_state.idx_fecha = int(coincidencias.index[-1])
@@ -361,7 +342,6 @@ fig.add_trace(
         hovertemplate="<b>%{x|%d/%m/%Y}</b><br>Tasa: %{y:,.4f} Bs.<extra></extra>",
     )
 )
-# Punto resaltado de la FECHA DÍA seleccionada si cae dentro de los 6 meses
 if fila_dia["Fecha"] >= fecha_corte_6m:
     fig.add_trace(
         go.Scatter(
